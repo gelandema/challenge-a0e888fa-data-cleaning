@@ -1,0 +1,9 @@
+sample id,collected_on,result,unit,note
+S001,2024/01/02,-999,mg/L,explicit storage sentinel
+S002,2024/01/03,0,mg/L,true measured zero
+S003,2024/01/04,1.234567890123456789,mg/L,precision check
+S004,2024/01/05,12.5,mg/L,retain QC high value
+S005,2024/01/06,2.500,mg/L,equivalent duplicate keep
+S005,2024/01/06,2.500,mg/L,equivalent duplicate keep
+ s007 ,2024/01/07,3.00,mg/L,near match retained
+S007,2024/01/07,3.00,mg/L,near match retained

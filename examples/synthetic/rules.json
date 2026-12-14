@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "case_id": "synthetic-positive",
+  "description": "Synthetic example only; not an official answer.",
+  "input": {"encoding": "utf-8-sig", "delimiter": ","},
+  "renames": [
+    {"from": "sample id", "to": "sample_id", "reason": "Workorder field normalization.", "source": "workorder.md#W-01 item 1"}
+  ],
+  "text_repairs": [
+    {"fields": ["sample_id"], "trim": true, "reason": "Remove explicit peripheral storage whitespace only.", "source": "workorder.md#W-01 item 1"}
+  ],
+  "date_repairs": [
+    {"field": "collected_on", "formats": ["%Y/%m/%d", "%Y-%m-%d"], "output": "iso-date", "reason": "Normalize explicitly declared date storage.", "source": "workorder.md#W-01 item 2"}
+  ],
+  "sentinels": [
+    {"field": "result", "values": ["-999"], "reason": "Declared storage sentinel becomes missing; no value is imputed.", "source": "workorder.md#W-01 item 3"}
+  ],
+  "numeric_fields": [
+    {"field": "result", "decimal_separator": ".", "trim": true, "reason": "Canonicalize declared decimal storage without binary floating point.", "source": "workorder.md#W-01 items 1 and 4"}
+  ],
+  "unit_conversions": [
+    {"field": "result", "unit_field": "unit", "from": "mg/L", "accepted_source_units": ["mg/L"], "to": "µg/mL", "factor": "1", "offset": "0", "update_unit_field": true, "reason": "Explicit workorder conversion, not an inferred unit mapping.", "source": "workorder.md#W-01 item 4"}
+  ],
+  "qc": [
+    {"field": "result", "min": "0", "max": "10", "include_min": true, "include_max": true, "reason": "Explicit inclusive QC interval [0,10].", "source": "workorder.md#W-01 item 5"}
+  ],
+  "duplicates": {
+    "primary_key": ["sample_id"],
+    "keep": "first",
+    "reason": "Delete only complete exact-equivalent duplicates; conservatively flag all other matches.",
+    "source": "workorder.md#W-01 item 6"
+  },
+  "uncertainty": ["Synthetic values demonstrate mechanics only and have no scientific interpretation."]
+}

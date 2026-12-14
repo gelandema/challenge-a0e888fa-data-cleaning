@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Case-specific conservative cleaning rules",
+  "type": "object",
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "case_id": {"type": "string"},
+    "input": {"type": "object", "properties": {"encoding": {"type": "string"}, "delimiter": {"type": "string"}, "sheet": {"type": "string"}}},
+    "renames": {"type": "array"},
+    "text_repairs": {"type": "array"},
+    "date_repairs": {"type": "array"},
+    "sentinels": {"type": "array"},
+    "numeric_fields": {"type": "array"},
+    "unit_conversions": {"type": "array"},
+    "cell_corrections": {"type": "array"},
+    "qc": {"type": "array"},
+    "duplicates": {"type": "object"},
+    "uncertainty": {"type": "array", "items": {"type": "string"}}
+  },
+  "not": {"anyOf": [{"required": ["impute"]}, {"required": ["interpolate"]}, {"required": ["cap"]}, {"required": ["winsorize"]}]}
+}
