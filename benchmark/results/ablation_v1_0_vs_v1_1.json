@@ -1,0 +1,149 @@
+{
+  "ablation": "cleaning v1.0 public commit vs current work tree",
+  "baseline_commit": "64f5c68",
+  "probe_type": "local synthetic engineering ablation; not an official score or base-Agent comparison",
+  "probes": {
+    "multi_unit_rules": {
+      "baseline_v1_0": {
+        "clean": {
+          "return_code": 2,
+          "stdout": "{\"status\": \"partial\", \"output_dir\": \"<TEMP>\"}",
+          "stderr": "",
+          "seconds": 1.141
+        },
+        "verify": {
+          "return_code": 0,
+          "stdout": "{\"status\": \"verified\", \"input_rows\": 3, \"output_rows\": 3, \"ledger_entries\": 5, \"issues\": 1, \"unit_actions_checked\": 3, \"artifacts_hashed\": 11}",
+          "stderr": "",
+          "seconds": 0.099
+        },
+        "status": "partial",
+        "error": null,
+        "unknown_unit_issues": 1,
+        "ambiguous_unit_issues": 0
+      },
+      "optimized": {
+        "clean": {
+          "return_code": 0,
+          "stdout": "{\"status\": \"success\", \"output_dir\": \"<TEMP>\"}",
+          "stderr": "",
+          "seconds": 1.052
+        },
+        "verify": {
+          "return_code": 0,
+          "stdout": "{\"status\": \"verified\", \"input_rows\": 3, \"output_rows\": 3, \"ledger_entries\": 4, \"issues\": 0, \"unit_actions_checked\": 2, \"artifacts_hashed\": 11}",
+          "stderr": "",
+          "seconds": 0.094
+        },
+        "status": "success",
+        "error": null,
+        "unknown_unit_issues": 0,
+        "ambiguous_unit_issues": 0
+      }
+    },
+    "auto_encoding_delimiter": {
+      "baseline_v1_0": {
+        "clean": {
+          "return_code": 1,
+          "stdout": "",
+          "stderr": "{\"status\": \"failed\", \"error\": \"input.delimiter must be one of comma, tab, semicolon, pipe\"}",
+          "seconds": 0.122
+        },
+        "verify": {
+          "return_code": 1,
+          "stdout": "",
+          "stderr": "{\"status\": \"rejected\", \"error\": \"[Errno 2] No such file or directory: '<TEMP>'\"}",
+          "seconds": 0.094
+        },
+        "status": "failed",
+        "error": "input.delimiter must be one of comma, tab, semicolon, pipe",
+        "unknown_unit_issues": 0,
+        "ambiguous_unit_issues": 0
+      },
+      "optimized": {
+        "clean": {
+          "return_code": 0,
+          "stdout": "{\"status\": \"success\", \"output_dir\": \"<TEMP>\"}",
+          "stderr": "",
+          "seconds": 1.053
+        },
+        "verify": {
+          "return_code": 0,
+          "stdout": "{\"status\": \"verified\", \"input_rows\": 2, \"output_rows\": 2, \"ledger_entries\": 0, \"issues\": 0, \"unit_actions_checked\": 0, \"artifacts_hashed\": 11}",
+          "stderr": "",
+          "seconds": 0.09
+        },
+        "status": "success",
+        "error": null,
+        "unknown_unit_issues": 0,
+        "ambiguous_unit_issues": 0
+      }
+    },
+    "full_row_duplicate_scope": {
+      "baseline_v1_0": {
+        "clean": {
+          "return_code": 1,
+          "stdout": "",
+          "stderr": "{\"status\": \"failed\", \"error\": \"duplicates.primary_key must name explicit post-rename fields\"}",
+          "seconds": 0.094
+        },
+        "verify": {
+          "return_code": 1,
+          "stdout": "",
+          "stderr": "{\"status\": \"rejected\", \"error\": \"[Errno 2] No such file or directory: '<TEMP>'\"}",
+          "seconds": 0.088
+        },
+        "status": "failed",
+        "error": "duplicates.primary_key must name explicit post-rename fields",
+        "unknown_unit_issues": 0,
+        "ambiguous_unit_issues": 0
+      },
+      "optimized": {
+        "clean": {
+          "return_code": 0,
+          "stdout": "{\"status\": \"success\", \"output_dir\": \"<TEMP>\"}",
+          "stderr": "",
+          "seconds": 1.02
+        },
+        "verify": {
+          "return_code": 0,
+          "stdout": "{\"status\": \"verified\", \"input_rows\": 4, \"output_rows\": 3, \"ledger_entries\": 1, \"issues\": 0, \"unit_actions_checked\": 0, \"artifacts_hashed\": 11}",
+          "stderr": "",
+          "seconds": 0.136
+        },
+        "status": "success",
+        "error": null,
+        "unknown_unit_issues": 0,
+        "ambiguous_unit_issues": 0
+      }
+    },
+    "workflow_commands": {
+      "baseline_v1_0": {
+        "commands": 4,
+        "return_codes": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "all_passed": true,
+        "seconds": 1.387
+      },
+      "optimized": {
+        "commands": 2,
+        "return_codes": [
+          0,
+          0
+        ],
+        "all_passed": true,
+        "seconds": 1.469
+      }
+    }
+  },
+  "summary": {
+    "multi_unit_partial_to_success": "partial->success",
+    "auto_read_failed_to_success": "failed->success",
+    "full_row_absent_to_success": "failed->success",
+    "workflow_commands": "4->2"
+  }
+}

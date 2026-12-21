@@ -61,10 +61,21 @@ def normalized_key(value):
 def read_raw(path, cfg):
     suffix = Path(path).suffix.lower()
     if suffix in {".csv", ".tsv"}:
-        delimiter = cfg.get("delimiter", "\t" if suffix == ".tsv" else ",")
         encoding = cfg.get("encoding", "utf-8-sig")
-        with Path(path).open(encoding=encoding, newline="") as f:
-            matrix = list(csv.reader(f, delimiter=delimiter, strict=True))
+        candidates = (cfg.get("encoding_candidates") or ["utf-8-sig", "utf-8", "cp1252"]) if encoding == "auto" else ([encoding] if not cfg.get("encoding_candidates") else cfg["encoding_candidates"])
+        raw = Path(path).read_bytes(); decoded = None
+        for candidate in candidates:
+            try:
+                decoded = raw.decode(candidate); break
+            except (UnicodeError, LookupError):
+                pass
+        if decoded is None:
+            raise ValueError("snapshot cannot be decoded with the declared rule encodings")
+        delimiter = cfg.get("delimiter", "\t" if suffix == ".tsv" else ",")
+        if delimiter == "auto":
+            delimiter = csv.Sniffer().sniff(decoded[:65536], delimiters=",\t;|").delimiter
+        import io
+        matrix = list(csv.reader(io.StringIO(decoded, newline=""), delimiter=delimiter, strict=True))
     elif suffix == ".xlsx":
         import openpyxl
         book = openpyxl.load_workbook(path, read_only=True, data_only=False)
@@ -151,8 +162,8 @@ def quality(raw_count, cleaned, changes, issues, duplicates, rules):
         field_quality[field] = {"output_missing": sum(v == "" for v in values), "output_zero": zeros,
                                 "sentinel_to_missing": sum(c["field"] == field and c["action"] == "sentinel_to_missing" for c in changes),
                                 "qc_out_of_bounds": sum(i["field"] == field and i["issue_type"] == "qc_out_of_bounds" for i in issues)}
-    exact_groups = {d["duplicate_group_id"] for d in duplicates if d["group_kind"] == "exact_primary_key"}
-    near_groups = {d["duplicate_group_id"] for d in duplicates if d["group_kind"] != "exact_primary_key"}
+    exact_groups = {d["duplicate_group_id"] for d in duplicates if d["group_kind"] in {"exact_primary_key", "exact_full_row"}}
+    near_groups = {d["duplicate_group_id"] for d in duplicates if d["group_kind"] not in {"exact_primary_key", "exact_full_row"}}
     return {"schema_version": "1.0", "input_rows": raw_count, "output_rows": len(cleaned),
             "removed_rows": raw_count - len(cleaned), "ledger_entries": len(changes),
             "value_changes": len(value_changes), "rows_with_value_changes": len({c["row_id"] for c in value_changes}),
@@ -317,7 +328,8 @@ def verify(output_dir):
     expected_conflicts, expected_near = set(), set()
     dup = rules.get("duplicates")
     if dup:
-        keys = dup["primary_key"]
+        full_row = dup.get("scope", "primary_key") == "full_row"
+        keys = fields if full_row else dup["primary_key"]
         groups = defaultdict(list)
         for row in states.values():
             groups[tuple(row[k] for k in keys)].append(row)
@@ -335,23 +347,24 @@ def verify(output_dir):
                     disposition = "kept" if member is keep else "removed_exact_equivalent"
                     if member is not keep:
                         expected_removed.add(member["_id"])
-                    expected_duplicate_rows.append((gid, str(member["_id"]), "exact_primary_key", disposition, str(keep["_id"])))
-            else:
+                    expected_duplicate_rows.append((gid, str(member["_id"]), "exact_full_row" if full_row else "exact_primary_key", disposition, str(keep["_id"])))
+            elif not full_row:
                 for member in members:
                     expected_conflicts.add((str(member["_id"]), keys[0]))
-        near_groups = defaultdict(list)
-        for row in states.values():
-            near_groups[tuple(normalized_key(row[k]) for k in keys)].append(row)
-        near_n = 0
-        for key in sorted(near_groups):
-            members = near_groups[key]
-            if len(members) < 2 or all(public(r, fields) == public(members[0], fields) for r in members[1:]):
-                continue
-            near_n += 1
-            gid = f"NEAR-{near_n:06d}"
-            for member in members:
-                expected_duplicate_rows.append((gid, str(member["_id"]), "normalized_primary_key_near_match", "flagged_retained", ""))
-                expected_near.add((str(member["_id"]), keys[0]))
+        if not full_row:
+            near_groups = defaultdict(list)
+            for row in states.values():
+                near_groups[tuple(normalized_key(row[k]) for k in keys)].append(row)
+            near_n = 0
+            for key in sorted(near_groups):
+                members = near_groups[key]
+                if len(members) < 2 or all(public(r, fields) == public(members[0], fields) for r in members[1:]):
+                    continue
+                near_n += 1
+                gid = f"NEAR-{near_n:06d}"
+                for member in members:
+                    expected_duplicate_rows.append((gid, str(member["_id"]), "normalized_primary_key_near_match", "flagged_retained", ""))
+                    expected_near.add((str(member["_id"]), keys[0]))
     actual_duplicate_rows = [(d["duplicate_group_id"], d["row_id"], d["group_kind"], d["disposition"], d["kept_row_id"]) for d in duplicates]
     if sorted(actual_duplicate_rows) != sorted(expected_duplicate_rows):
         raise ValueError("duplicate disposition table does not match primary-key/keep rules")

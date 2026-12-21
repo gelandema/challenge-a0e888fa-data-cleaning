@@ -256,5 +256,46 @@ class CleaningTests(unittest.TestCase):
         self.assertIn("task_sha256", result["input_provenance"])
 
 
+    def test_14_multiple_unit_rules_do_not_cross_flag_unknown(self):
+        source = self.root / "u.csv"
+        source.write_text("id,value,unit\nA,1500,g\nB,2,kg\nC,,g\n", encoding="utf-8")
+        rules = {"schema_version": "1.0", "case_id": "multi-unit-rules",
+                 "unit_conversions": [
+                     {"field": "value", "unit_field": "unit", "from": "g", "to": "kg", "factor": "0.001", "offset": "0", "reason": "Convert grams.", "source": "fixture#g"},
+                     {"field": "value", "unit_field": "unit", "from": "kg", "to": "kg", "factor": "1", "offset": "0", "reason": "Keep kilograms.", "source": "fixture#kg"}]}
+        rule_path = self.root / "u.json"; dump(rule_path, rules); output = self.root / "u"
+        self.assertEqual(clean_data.clean(source, rule_path, output), 0)
+        self.assertEqual(verify_cleaning.verify(output), 0)
+        cleaned = rows(output / "cleaned.csv")
+        self.assertEqual([r["value"] for r in cleaned], ["1.500", "2", ""])
+        self.assertFalse(any(i["issue_type"] == "unknown_unit" for i in rows(output / "issues.csv")))
+        ambiguous = copy.deepcopy(rules); ambiguous["unit_conversions"][1]["from"] = "g"; ambiguous["unit_conversions"][1]["factor"] = "-1"; ambiguous["unit_conversions"][1]["to"] = "other"
+        ambiguous_path = self.root / "ambiguous.json"; dump(ambiguous_path, ambiguous); out2 = self.root / "ambiguous"
+        self.assertEqual(clean_data.clean(source, ambiguous_path, out2), 2)
+        self.assertEqual(verify_cleaning.verify(out2), 0)
+        self.assertTrue(any(i["issue_type"] == "ambiguous_unit_conversion" for i in rows(out2 / "issues.csv")))
+
+    def test_15_auto_encoding_candidates_and_delimiter(self):
+        source = self.root / "cp1252.csv"
+        source.write_bytes("id;value;unit\r\nA;1;µm\r\nB;2;µm\r\n".encode("cp1252"))
+        rules = {"schema_version": "1.0", "case_id": "auto-read", "input": {"encoding": "auto", "encoding_candidates": ["utf-8-sig", "cp1252"], "delimiter": "auto"}}
+        rule_path = self.root / "auto.json"; dump(rule_path, rules); output = self.root / "auto"
+        self.assertEqual(clean_data.clean(source, rule_path, output), 0)
+        self.assertEqual(verify_cleaning.verify(output), 0)
+        run = load(output / "run.json"); self.assertEqual(run["input"]["read_options"], {"format": "csv", "encoding": "cp1252", "delimiter": ";", "sheet": None})
+        self.assertEqual([r["unit"] for r in rows(output / "cleaned.csv")], ["µm", "µm"])
+
+    def test_16_full_row_exact_duplicate_scope(self):
+        source = self.root / "full.csv"
+        source.write_text("id,value\nA,1\nA,2\nB,1\nA,1\n", encoding="utf-8")
+        rules = {"schema_version": "1.0", "case_id": "full-row", "duplicates": {"scope": "full_row", "keep": "first", "reason": "Remove only byte-exact full-row repeats.", "source": "fixture#full-row"}}
+        rule_path = self.root / "full.json"; dump(rule_path, rules); output = self.root / "full"
+        self.assertEqual(clean_data.clean(source, rule_path, output), 0)
+        self.assertEqual(verify_cleaning.verify(output), 0)
+        cleaned = rows(output / "cleaned.csv"); self.assertEqual(len(cleaned), 3)
+        quality = load(output / "quality.json"); self.assertEqual(quality["exact_duplicate_groups"], 1); self.assertEqual(quality["near_duplicate_groups_flagged"], 0)
+        self.assertEqual(len(rows(output / "duplicates.csv")), 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

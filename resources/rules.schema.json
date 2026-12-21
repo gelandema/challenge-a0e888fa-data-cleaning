@@ -6,7 +6,7 @@
   "properties": {
     "schema_version": {"const": "1.0"},
     "case_id": {"type": "string"},
-    "input": {"type": "object", "properties": {"encoding": {"type": "string"}, "delimiter": {"type": "string"}, "sheet": {"type": "string"}}},
+    "input": {"type": "object", "properties": {"encoding": {"type": "string"}, "encoding_candidates": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "delimiter": {"type": "string"}, "sheet": {"type": "string"}}},
     "renames": {"type": "array"},
     "text_repairs": {"type": "array"},
     "date_repairs": {"type": "array"},

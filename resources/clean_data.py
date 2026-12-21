@@ -12,6 +12,7 @@ import csv
 import datetime as dt
 import decimal
 import hashlib
+import io
 import json
 import os
 import platform
@@ -92,23 +93,49 @@ def _stringify_xlsx(value):
 
 
 def read_table(path: Path, input_rules=None):
-    """Return (fieldnames, list-of-string-dicts), rejecting ambiguous/bad input."""
+    """Return (fieldnames, list-of-string-dicts, read_options), rejecting ambiguous/bad input."""
     path = Path(path)
     cfg = input_rules or {}
     if not path.is_file():
         raise ValueError(f"input is not a readable file: {path.name}")
     suffix = path.suffix.lower()
+    meta = {"format": suffix.lstrip("."), "encoding": None, "delimiter": None, "sheet": None}
     if suffix in {".csv", ".tsv"}:
         encoding = cfg.get("encoding", "utf-8-sig")
+        if encoding == "auto":
+            candidates = cfg.get("encoding_candidates", ["utf-8-sig", "utf-8", "cp1252"])
+        elif cfg.get("encoding_candidates") is not None:
+            candidates = cfg["encoding_candidates"]
+        else:
+            candidates = [encoding]
+        if not isinstance(candidates, list) or not candidates or any(not isinstance(e, str) or not e for e in candidates):
+            raise ValueError("input.encoding_candidates must be a non-empty ordered list of encodings")
+        raw_bytes = path.read_bytes()
+        decoded = chosen = None
+        failures = []
+        for candidate in candidates:
+            try:
+                decoded = raw_bytes.decode(candidate)
+                chosen = candidate
+                break
+            except (UnicodeError, LookupError) as exc:
+                failures.append(f"{candidate}: {exc}")
+        if decoded is None:
+            raise ValueError("cannot decode delimited input with declared encoding candidates: " + "; ".join(failures))
         delimiter = cfg.get("delimiter", "\t" if suffix == ".tsv" else ",")
+        if delimiter == "auto":
+            try:
+                delimiter = csv.Sniffer().sniff(decoded[:65536], delimiters=",\t;|").delimiter
+            except csv.Error as exc:
+                raise ValueError("input.delimiter='auto' could not identify comma/tab/semicolon/pipe; declare it explicitly") from exc
         if delimiter not in {",", "\t", ";", "|"}:
-            raise ValueError("input.delimiter must be one of comma, tab, semicolon, pipe")
+            raise ValueError("input.delimiter must be one of comma, tab, semicolon, pipe, or auto")
         try:
-            with path.open("r", encoding=encoding, newline="") as f:
-                reader = csv.reader(f, delimiter=delimiter, strict=True)
-                matrix = list(reader)
-        except (UnicodeError, csv.Error, LookupError) as exc:
-            raise ValueError(f"cannot decode/parse delimited input strictly: {exc}") from exc
+            reader = csv.reader(io.StringIO(decoded, newline=""), delimiter=delimiter, strict=True)
+            matrix = list(reader)
+        except csv.Error as exc:
+            raise ValueError(f"cannot parse delimited input strictly: {exc}") from exc
+        meta.update({"encoding": chosen, "delimiter": delimiter})
     elif suffix == ".xlsx":
         try:
             import openpyxl
@@ -124,6 +151,7 @@ def read_table(path: Path, input_rules=None):
                 if len(book.sheetnames) != 1:
                     raise ValueError("multi-sheet XLSX requires explicit input.sheet")
                 sheet = book[book.sheetnames[0]]
+            meta["sheet"] = sheet.title
             matrix = [[_stringify_xlsx(v) for v in row] for row in sheet.iter_rows(values_only=True)]
             book.close()
         except ValueError:
@@ -149,7 +177,7 @@ def read_table(path: Path, input_rules=None):
         if len(values) != width:
             raise ValueError(f"row {number} has {len(values)} cells; expected {width}")
         rows.append(dict(zip(fields, values)))
-    return fields, rows
+    return fields, rows, meta
 
 
 def validate_rules(rules, fields):
@@ -219,9 +247,15 @@ def validate_rules(rules, fields):
             raise ValueError("cell corrections cannot turn missing source values into invented values")
     dup = rules.get("duplicates", {})
     if dup:
-        keys = dup.get("primary_key")
-        if not isinstance(keys, list) or not keys or any(k not in available for k in keys):
-            raise ValueError("duplicates.primary_key must name explicit post-rename fields")
+        scope = dup.get("scope", "primary_key")
+        if scope not in {"primary_key", "full_row"}:
+            raise ValueError("duplicates.scope must be primary_key or full_row")
+        if scope == "primary_key":
+            keys = dup.get("primary_key")
+            if not isinstance(keys, list) or not keys or any(k not in available for k in keys):
+                raise ValueError("duplicates.primary_key must name explicit post-rename fields")
+        elif dup.get("primary_key"):
+            raise ValueError("duplicates.scope='full_row' must not also declare primary_key")
         if dup.get("keep") not in {"first", "last"}:
             raise ValueError("duplicate removal requires deterministic duplicates.keep='first' or 'last'")
         if any(k in dup for k in ("impute", "fuzzy_delete", "delete_all")):
@@ -391,20 +425,40 @@ class Cleaner:
                                 {"decimal_value": old, "operation": "restore_previous_storage"})
 
     def apply_units(self):
-        for i, rule in enumerate(self.rules.get("unit_conversions", [])):
-            field, unit_field = rule["field"], rule.get("unit_field")
-            factor, offset = Decimal(str(rule["factor"])), Decimal(str(rule["offset"]))
-            accepted = rule.get("accepted_source_units", [rule["from"]])
-            if rule["from"] not in accepted:
-                accepted = [rule["from"]] + list(accepted)
-            ref = f"unit_conversions[{i}]"
+        indexed = list(enumerate(self.rules.get("unit_conversions", [])))
+        by_field = {}
+        for i, rule in indexed:
+            by_field.setdefault(rule["field"], []).append((i, rule))
+        for field, field_rules in by_field.items():
             for row in self.rows:
                 old = row[field]
-                if unit_field and row[unit_field] not in accepted:
+                matching = []
+                for i, rule in field_rules:
+                    unit_field = rule.get("unit_field")
+                    accepted = list(rule.get("accepted_source_units", [rule["from"]]))
+                    if rule["from"] not in accepted:
+                        accepted = [rule["from"]] + accepted
+                    if not unit_field or row[unit_field] in accepted:
+                        matching.append((i, rule))
+                if not matching:
+                    i, rule = field_rules[0]
+                    unit_field = rule.get("unit_field")
+                    observed = row.get(unit_field, "") if unit_field else ""
                     self.issue(row, field, "unknown_unit", "error", old, old,
-                               f"Observed unit {row[unit_field]!r} is not explicitly accepted as {rule['from']!r}; no conversion performed.",
-                               ref, rule["source"])
+                               f"Observed unit {observed!r} is not accepted by any declared conversion rule for {field}; no conversion performed.",
+                               f"unit_conversions[{i}]", rule["source"])
                     continue
+                signatures = {(r["from"], r["to"], str(r["factor"]), str(r["offset"]), r.get("unit_field")) for _, r in matching}
+                if len(signatures) > 1:
+                    i, rule = matching[0]
+                    self.issue(row, field, "ambiguous_unit_conversion", "error", old, old,
+                               f"Multiple unit-conversion rules for {field} accept the observed unit with different formulas; no conversion performed.",
+                               f"unit_conversions[{i}]", rule["source"])
+                    continue
+                i, rule = matching[0]
+                unit_field = rule.get("unit_field")
+                factor, offset = Decimal(str(rule["factor"])), Decimal(str(rule["offset"]))
+                ref = f"unit_conversions[{i}]"
                 if old == "":
                     if unit_field and rule.get("update_unit_field", True) and row[unit_field] != rule["to"]:
                         self.change(row, unit_field, row[unit_field], rule["to"], "unit_label", rule, ref)
@@ -479,6 +533,35 @@ class Cleaner:
     def apply_duplicates(self):
         rule = self.rules.get("duplicates")
         if not rule:
+            return
+        if rule.get("scope", "primary_key") == "full_row":
+            groups = defaultdict(list)
+            for row in self.rows:
+                groups[tuple(row[field] for field in self.fields)].append(row)
+            removed = set()
+            groups_out = 0
+            for key in sorted(groups):
+                members = groups[key]
+                if len(members) < 2:
+                    continue
+                groups_out += 1
+                keep = members[0] if rule["keep"] == "first" else members[-1]
+                gid = f"DUP-{groups_out:06d}"
+                key_dict = dict(zip(self.fields, key))
+                for row in members:
+                    dispose = "kept" if row is keep else "removed_exact_equivalent"
+                    self.duplicates.append({"duplicate_group_id": gid, "row_id": str(row["_id"]),
+                                            "primary_key": json.dumps(key_dict, ensure_ascii=False, separators=(",", ":")),
+                                            "group_kind": "exact_full_row", "disposition": dispose,
+                                            "kept_row_id": str(keep["_id"]), "equivalence": "all_fields_equivalent",
+                                            "reason": rule["reason"], "rule_ref": "duplicates", "source_ref": rule["source"]})
+                    if row is not keep:
+                        removed.add(row["_id"])
+                        before = json.dumps(self.public(row), ensure_ascii=False, separators=(",", ":"))
+                        self.change(row, "__row__", before, "", "remove_exact_duplicate", rule, "duplicates",
+                                    {"operation": "restore_full_row", "row": self.public(row)})
+            self.rows = [row for row in self.rows if row["_id"] not in removed]
+            self.removed_ids = removed
             return
         keys = rule["primary_key"]
         groups = defaultdict(list)
@@ -566,8 +649,8 @@ def quality_from_outputs(raw_count, cleaned, changes, issues, duplicates, rules)
         field_quality[field] = {"output_missing": sum(v == "" for v in values), "output_zero": zeros,
                                 "sentinel_to_missing": sum(c["field"] == field and c["action"] == "sentinel_to_missing" for c in changes),
                                 "qc_out_of_bounds": sum(i["field"] == field and i["issue_type"] == "qc_out_of_bounds" for i in issues)}
-    duplicate_groups = {d["duplicate_group_id"] for d in duplicates if d["group_kind"] == "exact_primary_key"}
-    near_groups = {d["duplicate_group_id"] for d in duplicates if d["group_kind"] != "exact_primary_key"}
+    duplicate_groups = {d["duplicate_group_id"] for d in duplicates if d["group_kind"] in {"exact_primary_key", "exact_full_row"}}
+    near_groups = {d["duplicate_group_id"] for d in duplicates if d["group_kind"] not in {"exact_primary_key", "exact_full_row"}}
     return {"schema_version": "1.0", "input_rows": raw_count, "output_rows": len(cleaned),
             "removed_rows": raw_count - len(cleaned), "ledger_entries": len(changes),
             "value_changes": len(value_changes), "rows_with_value_changes": len({c["row_id"] for c in value_changes}),
@@ -669,7 +752,7 @@ def clean(input_path, rules_path, output_dir, case_path=None, case_id=None):
     started = dt.datetime.now(dt.timezone.utc).isoformat()
     rules_bytes = rules_path.read_bytes()
     rules = json.loads(rules_bytes.decode("utf-8-sig"))
-    fields, raw = read_table(input_path, rules.get("input", {}))
+    fields, raw, read_options = read_table(input_path, rules.get("input", {}))
     output_fields = validate_rules(rules, fields)
     case = read_json(Path(case_path)) if case_path else {}
     actual_case_id = str(case.get("case_id", case.get("id", case_id or rules.get("case_id", "local-cleaning"))))
@@ -725,7 +808,8 @@ def clean(input_path, rules_path, output_dir, case_path=None, case_id=None):
     run = {"schema_version": "1.0", "case_id": actual_case_id, "status": status,
            "started_utc": started, "finished_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
            "input": {"original_name": input_path.name, "sha256": sha256(snapshot), "rows": len(raw),
-                     "columns": fields, "snapshot": snapshot.name, "format": input_path.suffix.lower().lstrip(".")},
+                     "columns": fields, "snapshot": snapshot.name, "format": input_path.suffix.lower().lstrip("."),
+                     "read_options": read_options},
            "rules_sha256": hashlib.sha256(rules_bytes).hexdigest(), "removed_source_row_ids": sorted(removed),
            "dependencies": dependency_versions(), "random_seed": None,
            "determinism": "No random operations. Decimal arithmetic is explicit; ledger and output ordering are deterministic.",
