@@ -14,16 +14,18 @@ description: Evidence-guided, reversible cleaning of published aggregate-table t
 ## 必要流程
 
 1. 在 `/app/work` 工作，最终交付 `/app/output`。先实名读取 `/input/case.json`、`/input/task.md`、context 清单及实际表格/字典/工单；确认字段语义、主键、单位、QC界限和来源定位。不要根据文件名猜内容。
-2. 按实际工单编写 `/app/work/rules.json`。每个动作必须有 `reason` 和可定位的 `source`；字段引用均指重命名后的名称。参照 `resources/rules.schema.json`，只把 synthetic 示例当作语法示范。
-3. 用两条正常命令完成流程：先 inspect，读实际材料写规则，再 run 一次执行清洗、官方 contract finalize 与独立核验。清洗返回 0=success、2=带错误级遗留问题的 partial、1=失败；partial 也必须查看 issues，不得改成成功。核验返回非 0 时修复规则或输出来源，不要绕过核验。
+2. 先检查实际 `case.json` 是否明确给出机器可读的 `inputs`/`dictionary`/`rules`/`units`/`sentinels`/`workorder`。若给出，优先用 `run_workflow.py auto` 把这些**显式声明**翻译成严格规则（每条规则回指 case 字段；不猜测缺失策略/单位/主键），生成 `/app/work/auto_rules.json` 供复核。若 case 未声明足够信息、或声明多于一张表，则按实际工单和材料编写 `/app/work/rules.json`，并用 `--input` 明确选择实际输入。
+3. 用两条正常命令完成流程：先 inspect，读实际材料；再 `auto`（有显式 case 规则时）或 `run --input ... --rules ...` 一次执行清洗、官方 contract finalize 与独立核验。清洗返回 0=success、2=带错误级遗留问题的 partial、1=失败；partial 也必须查看 issues，不得改成成功。核验返回非 0 时修复规则或输出来源，不要绕过核验。
 
 ```sh
 python /skills/weekly-skill/resources/run_workflow.py inspect --case /input/case.json --task /input/task.md --context /app/work/context.json
+python /skills/weekly-skill/resources/run_workflow.py auto --case /input/case.json --task /input/task.md --work-dir /app/work --output-dir /app/output
+# 若 auto 因信息不足/多表而明确拒绝，再用显式规则：
 python /skills/weekly-skill/resources/run_workflow.py run --input /app/work/source.csv --rules /app/work/rules.json \
   --case /input/case.json --task /input/task.md --output-dir /app/output
 ```
 
-`run` 只串行调用既有清洗、finalize 和核验器；需要单独诊断时可继续直接调用 `clean_data.py`、`harbor_case.py`、`verify_cleaning.py`。若仍有未满足的 contract 字段会返回 1 并诚实保留 partial；字段有专门官方语义时必须先补充真实产物/绑定，不能用 PPI 文件名冒充。
+`auto` 只把 case 中明确给出的字段、规则、单位、sentinel、QC 界限、主键/列名归一化和日期格式转成严格规则；不会补默认缺失策略、不会猜单位或主键，也不会绕过核验。`run` 只串行调用既有清洗、finalize 和核验器；需要单独诊断时可继续直接调用 `clean_data.py`、`harbor_case.py`、`verify_cleaning.py`。若仍有未满足的 contract 字段会返回 1 并诚实保留 partial；字段有专门官方语义时必须先补充真实产物/绑定，不能用 PPI 文件名冒充。
 
 ## 规则速查
 

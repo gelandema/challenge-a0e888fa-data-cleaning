@@ -10,7 +10,7 @@
 - `duplicates.scope` 支持 `primary_key`（默认）或 `full_row`；后者无需主键，仅删除所有字段逐字相等的完全重复行，并同样写入 `duplicates.csv`/变更账。近似匹配与主键冲突仍保留并 flag。
 - 每个变更记录源 row id、原字段/现字段、原始值/前值/清洗值、理由、规则引用、来源、回退值与机器可读可逆信息。
 - 真 0 与缺失分离；拒绝数值 0 作为 sentinel。异常默认只 flag。近似重复与主键冲突均保留。只有明确主键或 `full_row` 范围、`first`/`last` keep 规则且整行完全等价才删除重复。
-- `run_workflow.py` 把 inspect、clean、finalize、verify 压成两条正常命令；它只串行调用既有工具，不生成规则、不绕过核验。仍可单独调用每个工具。
+- `run_workflow.py` 把 inspect、clean、finalize、verify 压成两条正常命令；`auto` 只依据 case 中显式声明的 `dictionary`/`rules`/`units`/`sentinels`/`workorder` 生成可复核规则并回指字段，信息不足或多表时明确拒绝，不猜规则、不绕过核验。仍可单独调用每个工具。
 - `reproduce.py` 使用结果内原快照、规则和执行代码重建到 `reproduced/` 并调用独立核验器。
 - 核验器独立重放/授权每项账目，重建清洗表，重算 QC、重复组和质量数字，检查哈希、行数、连续编号、单位 Decimal 回算及未授权修改。
 
@@ -24,10 +24,12 @@ python resources/verify_cleaning.py --output-dir output
 python output/reproduce.py
 ```
 
-实际 Harbor 运行时用 `run_workflow.py` 两条正常命令：先 `inspect`，阅读实际材料后写案例规则，再 `run` 一次完成清洗、官方 contract finalize 与独立核验。不要把示例路径或示例规则复制成正式答案。
+实际 Harbor 运行时用 `run_workflow.py` 两条正常命令：先 `inspect`，阅读实际材料；若 case 明确给出机器可读的字段/规则/单位，直接用 `auto` 生成可复核规则并完成清洗、官方 contract finalize 与独立核验；若信息不足或 case 声明多张表，再显式选择输入并编写案例规则后用 `run`。不要把示例路径或示例规则复制成正式答案。
 
 ```sh
 python resources/run_workflow.py inspect --case /input/case.json --task /input/task.md --context /app/work/context.json
+python resources/run_workflow.py auto --case /input/case.json --task /input/task.md --work-dir /app/work --output-dir /app/output
+# auto 明确拒绝时再用显式规则：
 python resources/run_workflow.py run --input /app/work/source.csv --rules /app/work/rules.json \
   --case /input/case.json --task /input/task.md --output-dir /app/output
 ```
@@ -73,7 +75,7 @@ python resources/harbor_case.py selftest
 python tests/check_submission.py
 ```
 
-测试使用临时目录并自动清理，共 16 项，覆盖 sentinel/0、明确 mg/L→µg/mL、长小数、日期、QC、完全重复/近似重复、复跑、TSV/XLSX、自动编码/分隔符、多单位规则与歧义拒绝、full_row 去重，以及 impute 拒绝、未知单位、缺 keep、禁止补值、质量表/清洗表/账目篡改拒绝。`benchmark/results/ablation_v1_0_vs_v1_1.json` 记录公开基线提交 `64f5c68` 对当前树的本地合成消融：多单位规则 `partial→success`、自动读取 `failed→success`、full_row `failed→success`、正常命令 `4→2`；这是工程证据，不是官方分数或基础 Agent 对照。
+测试使用临时目录并自动清理，共 17 项，覆盖 sentinel/0、明确 mg/L→µg/mL、长小数、日期、QC、完全重复/近似重复、复跑、TSV/XLSX、自动编码/分隔符、UTF-16 检测与拒绝 NUL/替换字符、从显式 case 字段自动生成规则、多单位规则与歧义拒绝、full_row 去重，以及 impute 拒绝、未知单位、缺 keep、禁止补值、质量表/清洗表/账目篡改拒绝。`benchmark/results/ablation_v1_0_vs_v1_1.json` 记录公开基线提交 `64f5c68` 对当前树的本地合成消融：多单位规则 `partial→success`、自动读取 `failed→success`、full_row `failed→success`、正常命令 `4→2`；这是工程证据，不是官方分数或基础 Agent 对照。
 
 开发环境实测 Python 3.12.14、pandas 3.1.2、openpyxl 3.1.5。pandas 仅为记录的可选生态依赖；核心 CSV/TSV 不依赖 pandas，XLSX 仅依赖 openpyxl。每次运行会重新记录实际版本。
 

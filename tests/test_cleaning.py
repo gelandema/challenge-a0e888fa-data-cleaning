@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "resources"))
 import clean_data
+import case_adapter
 import verify_cleaning
 import harbor_case
 
@@ -295,6 +296,34 @@ class CleaningTests(unittest.TestCase):
         cleaned = rows(output / "cleaned.csv"); self.assertEqual(len(cleaned), 3)
         quality = load(output / "quality.json"); self.assertEqual(quality["exact_duplicate_groups"], 1); self.assertEqual(quality["near_duplicate_groups_flagged"], 0)
         self.assertEqual(len(rows(output / "duplicates.csv")), 2)
+
+    def test_17_auto_case_adapter_and_utf16_audit(self):
+        source = self.root / "data.csv"
+        # UTF-16 LE with BOM: the automatic reader must not accept a NUL-laden
+        # UTF-8 decode, and must audit the chosen decoding.
+        source.write_bytes("id,value,unit,date\n A ,-999,mg/L,2024/01/02\nA,-999,mg/L,2024/01/02\nB,0,ug/mL,2024/01/04\n".encode("utf-16"))
+        case = {"case_id": "synthetic-auto", "inputs": ["data.csv"],
+                "dictionary": {"id": {"type": "text"}, "value": {"type": "numeric", "min": "0"},
+                               "unit": {"type": "text"}, "date": {"type": "date", "format": "%Y/%m/%d"}},
+                "rules": {"key_columns": ["id"]},
+                "units": {"value": {"unit_column": "unit", "to": "ug/mL", "factors": {"mg/L": 1000, "ug/mL": 1}}},
+                "sentinels": ["-999"], "workorder": ["deduplicate by id", "convert value to ug/mL"]}
+        case_path = self.root / "case.json"; dump(case_path, case)
+        plan = case_adapter.derive(case_path)
+        self.assertEqual(plan["read_options"]["encoding"], "utf-16")
+        self.assertEqual(plan["fields"], ["id", "value", "unit", "date"])
+        rule_path = self.root / "auto.json"; dump(rule_path, plan["rules"])
+        output = self.root / "auto"
+        self.assertEqual(clean_data.clean(source, rule_path, output, case_path=case_path), 0)
+        self.assertEqual(verify_cleaning.verify(output), 0)
+        cleaned = rows(output / "cleaned.csv")
+        self.assertEqual(len(cleaned), 2)
+        self.assertEqual(cleaned[0]["value"], "")
+        self.assertEqual(cleaned[0]["unit"], "ug/mL")
+        self.assertEqual(cleaned[0]["id"], "A")
+        self.assertEqual(cleaned[1]["value"], "0")
+        self.assertEqual(cleaned[0]["date"], "2024-01-02")
+        self.assertTrue(any(r["source_ref"] == "case.json#units.value" for r in rows(output / "changes.csv")))
 
 
 if __name__ == "__main__":

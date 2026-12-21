@@ -92,6 +92,19 @@ def _stringify_xlsx(value):
     return str(value)
 
 
+def _looks_utf16(raw: bytes) -> bool:
+    if raw[:2] in {b"\xff\xfe", b"\xfe\xff"}:
+        return True
+    sample = raw[:8192]
+    if len(sample) < 4:
+        return False
+    even = sample[0::2]
+    odd = sample[1::2]
+    even_nuls = sum(b == 0 for b in even) / max(1, len(even))
+    odd_nuls = sum(b == 0 for b in odd) / max(1, len(odd))
+    return max(even_nuls, odd_nuls) >= 0.20 and abs(even_nuls - odd_nuls) >= 0.20
+
+
 def read_table(path: Path, input_rules=None):
     """Return (fieldnames, list-of-string-dicts, read_options), rejecting ambiguous/bad input."""
     path = Path(path)
@@ -103,7 +116,7 @@ def read_table(path: Path, input_rules=None):
     if suffix in {".csv", ".tsv"}:
         encoding = cfg.get("encoding", "utf-8-sig")
         if encoding == "auto":
-            candidates = cfg.get("encoding_candidates", ["utf-8-sig", "utf-8", "cp1252"])
+            candidates = cfg.get("encoding_candidates", ["utf-8-sig", "utf-8", "utf-16", "gb18030", "cp1252", "latin-1"])
         elif cfg.get("encoding_candidates") is not None:
             candidates = cfg["encoding_candidates"]
         else:
@@ -114,8 +127,17 @@ def read_table(path: Path, input_rules=None):
         decoded = chosen = None
         failures = []
         for candidate in candidates:
+            lowered = candidate.lower().replace("_", "-")
+            if lowered in {"utf-16", "utf-16-le", "utf-16-be", "utf16", "utf16-le", "utf16-be"} and not _looks_utf16(raw_bytes):
+                failures.append(f"{candidate}: skipped because the byte pattern is not UTF-16")
+                continue
             try:
                 decoded = raw_bytes.decode(candidate)
+                # Post-decode audit: replacement characters or embedded NULs
+                # indicate a wrong/lossy decoding candidate, not a clean table.
+                if "\ufffd" in decoded or "\x00" in decoded:
+                    failures.append(f"{candidate}: decoded text contains replacement/NUL characters")
+                    continue
                 chosen = candidate
                 break
             except (UnicodeError, LookupError) as exc:

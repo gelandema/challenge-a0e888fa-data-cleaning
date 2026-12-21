@@ -24,6 +24,23 @@ def inspect(args):
     return call([HERE / "harbor_case.py", "inspect", "--case", args.case, "--task", args.task, "--out", args.context])
 
 
+def auto(args):
+    """Translate explicit case fields into strict rules, then run and verify."""
+    from case_adapter import derive
+    plan = derive(args.case, getattr(args, "input", None))
+    work_dir = Path(args.work_dir)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    rules_path = work_dir / "auto_rules.json"
+    rules_path.write_text(json.dumps(plan["rules"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    meta = {"case_id": plan["case_id"], "input": Path(plan["input"]).name,
+            "fields": plan["fields"], "rows": plan["row_count"], "read_options": plan["read_options"],
+            "auto_rules": rules_path.name, "policy": "Only explicit case declarations were translated; no implicit missing/outlier policy was invented."}
+    (work_dir / "auto_plan.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"stage": "auto_rules", **meta}, ensure_ascii=False))
+    args.input, args.rules = plan["input"], str(rules_path)
+    return run(args)
+
+
 def run(args):
     started = time.time()
     clean_code = call([HERE / "clean_data.py", "--input", args.input, "--rules", args.rules,
@@ -61,8 +78,19 @@ def main():
     p2.add_argument("--case", required=True)
     p2.add_argument("--task", required=True)
     p2.add_argument("--output-dir", required=True)
+    p3 = sub.add_parser("auto", help="Derive rules from explicit case fields, then clean/finalize/verify")
+    p3.add_argument("--case", required=True)
+    p3.add_argument("--task", required=True)
+    p3.add_argument("--work-dir", required=True)
+    p3.add_argument("--output-dir", required=True)
+    p3.add_argument("--input", help="explicit input override when the case declares several tables")
     args = parser.parse_args()
-    code = inspect(args) if args.command == "inspect" else run(args)
+    if args.command == "inspect":
+        code = inspect(args)
+    elif args.command == "auto":
+        code = auto(args)
+    else:
+        code = run(args)
     raise SystemExit(code)
 
 

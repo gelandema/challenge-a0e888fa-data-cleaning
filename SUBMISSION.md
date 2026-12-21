@@ -10,4 +10,4 @@ Agent 先读取实际任务、字典和工单，再编写案例规则。执行�
 
 ## 好效果
 
-本地 16 项 synthetic 与负例测试验证核心语义、自动读取、多单位规则、full_row 去重、复跑及篡改拒绝；详细测试命令见 README。`benchmark/results/ablation_v1_0_vs_v1_1.json` 记录公开基线提交对当前树的本地合成消融：多单位规则 `partial→success`、自动读取与 full_row `failed→success`、正常命令 `4→2`。这些只说明实现自测与工程消融，不是固定官方案例表现，也不声称与基础 Agent 的正式对比或官方分数；官方效果须由平台实际运行生成。公开作品地址见 `GITHUB_URL.txt`。
+本地 17 项 synthetic 与负例测试验证核心语义、自动读取、UTF-16 检测、显式 case 规则适配、多单位规则、full_row 去重、复跑及篡改拒绝；详细测试命令见 README。`benchmark/results/ablation_v1_0_vs_v1_1.json` 记录公开基线提交对当前树的本地合成消融：多单位规则 `partial→success`、自动读取与 full_row `failed→success`、正常命令 `4→2`。这些只说明实现自测与工程消融，不是固定官方案例表现，也不声称与基础 Agent 的正式对比或官方分数；官方效果须由平台实际运行生成。公开作品地址见 `GITHUB_URL.txt`。
